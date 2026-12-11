@@ -1,73 +1,59 @@
-# AI Assistant
+# AI Assistant for SaaS Support
 
-Демонстрационный AI-ассистент для поддержки SaaS-сервиса. Он ищет релевантные фрагменты в базе знаний и использует их, чтобы отвечать на вопросы о сервисе, например о сбросе пароля, смене почты и лимитах API.
+A FastAPI prototype that answers product questions from a knowledge base, looks up demo billing details, and records support tickets. It demonstrates three ways to handle the same support request: a direct RAG pipeline, an assistant with tools, and an explicit routing workflow.
 
-- **База знаний.** Markdown-документы разбиваются на фрагменты, а их эмбеддинги хранятся в PostgreSQL с расширением pgvector.
-- **Агент поддержки.** Ищет по базе знаний, показывает демонстрационные данные о подписке и платежах и может сохранить обращение в PostgreSQL. История диалога хранится в памяти процесса по `thread_id`.
-- **Маршрутизация.** Сценарий на LangGraph направляет вопрос в базу знаний или в демонстрационный биллинг.
-
-Проект использует FastAPI, LangChain, LangGraph, Google Gemini, SQLAlchemy и Alembic. Для трассировки в коде подключён Langfuse.
-
-## Локальный запуск
-
-Понадобятся Python 3.11 или новее, Docker с Compose и API-ключ Google Gemini. Команды запускаются из корня репозитория.
-
-1. Создайте виртуальное окружение и установите зависимости.
-
-   ```bash
-   python -m venv .venv
-   source .venv/bin/activate
-   python -m pip install -r requirements.txt
-   ```
-
-2. Создайте файл `.env` и подставьте свой ключ Gemini.
-
-   ```dotenv
-   CHAT_MODEL_API_KEY=your_gemini_api_key
-   EMBEDDING_MODEL=google_genai:gemini-embedding-001
-   DATABASE_URL=postgresql+psycopg://course:course@127.0.0.1:55432/ai_course
-   ```
-
-3. Запустите PostgreSQL. После того как база будет готова принимать подключения, включите pgvector и примените миграции.
-
-   ```bash
-   docker compose up -d db
-   docker compose exec -T db psql -v ON_ERROR_STOP=1 -U course -d ai_course \
-     -c 'CREATE EXTENSION IF NOT EXISTS vector;'
-   alembic upgrade head
-   ```
-
-4. Перед индексацией проверьте размерность эмбеддингов. В текущей версии проекта `get_embeddings()` в `app/ai/embeddings.py` передаёт `dimensions`, а интеграция Google читает `output_dimensionality`. Для Gemini параметр должен быть `output_dimensionality=settings.embedding_dimensions`, чтобы размер вектора совпал с колонкой `vector(768)`.
-
-   После настройки проиндексируйте документы и запустите API.
-
-   ```bash
-   python -m scripts.index_documents
-   python -m uvicorn app.main:app --reload
-   ```
-
-   Индексатор добавляет фрагменты в таблицу `chunks`. Повторный запуск с теми же документами добавит дубликаты.
-
-## API
-
-Swagger UI доступен по адресу [localhost:8000/docs](http://127.0.0.1:8000/docs).
-
-| Метод и путь | Что делает |
+| Endpoint | What to try |
 | --- | --- |
-| `POST /ask` | Возвращает ответ, идентификаторы фрагментов и признак необходимости помощи сотрудника поддержки. |
-| `POST /ask/stream` | Передаёт ответ частями через Server-Sent Events. |
-| `POST /agent` | Запускает агента с инструментами поиска, биллинга и создания обращений. Принимает `question` и `thread_id`. |
-| `POST /workflow` | Возвращает ответ и категорию запроса (`knowledge` или `billing`). |
+| `POST /ask` | Ask how to reset a password. Inspect the answer, source chunk IDs, and escalation flag. |
+| `POST /ask/stream` | Receive the answer over Server-Sent Events. |
+| `POST /agent` | Reuse a `thread_id` across turns. Ask about a subscription or request a support ticket. |
+| `POST /workflow` | Compare how LangGraph routes a product question and a billing question. |
+
+Markdown from [the demo knowledge base](data/docs/) is split into chunks and embedded with Gemini. PostgreSQL stores the vectors, and pgvector searches them by cosine distance using an HNSW index. The agent stores tickets in PostgreSQL and keeps conversation state in process memory. Billing tools use demo data.
+
+## Run locally
+
+Requires Python 3.12, Docker Compose, and a Gemini API key.
 
 ```bash
-curl http://127.0.0.1:8000/ask \
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+```
+
+Create `.env` in the repository root.
+
+```dotenv
+CHAT_MODEL_API_KEY=your_gemini_api_key
+CHAT_MODEL=gemini-3.6-flash
+EMBEDDING_MODEL=google_genai:gemini-embedding-001
+DATABASE_URL=postgresql+psycopg://course:course@127.0.0.1:55432/ai_course
+```
+
+```bash
+docker compose up -d db
+```
+
+Once PostgreSQL is accepting connections, enable pgvector, apply the migrations, and index the sample documents once.
+
+```bash
+docker compose exec -T db psql -v ON_ERROR_STOP=1 -U course -d ai_course \
+  -c 'CREATE EXTENSION IF NOT EXISTS vector;'
+alembic upgrade head
+python -m scripts.index_documents
+python -m uvicorn app.main:app --reload
+```
+
+```bash
+curl -fsS http://127.0.0.1:8000/ask \
   -H 'Content-Type: application/json' \
   -d '{"question":"Как сбросить пароль?"}'
 ```
 
-## Структура репозитория
+Explore all four endpoints in [Swagger UI](http://127.0.0.1:8000/docs). Reindexing the same documents appends duplicate chunks.
 
-- `app/` — API, логика ассистента, сервисы и работа с базой данных.
-- `data/docs/` — демонстрационная база знаний.
-- `scripts/index_documents.py` — индексация Markdown-документов.
-- `alembic/` — миграции PostgreSQL.
+## Code to explore
+
+- [Retrieval](app/repositories/chunks.py) and [indexing](scripts/index_documents.py)
+- [Agent tools](app/ai/agent.py) and [routing graph](app/ai/workflow.py)
+- [Streaming and API responses](app/api/ask.py)

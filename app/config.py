@@ -1,4 +1,3 @@
-from functools import cache
 from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -10,7 +9,7 @@ class Settings(BaseSettings):
     chat_model_api_key: str
     chat_model: str = "gemini-3.6-flash"
     chat_model_provider: str = "google_genai"
-    embedding_model: str = "gemini-embedding-001"
+    embedding_model: str = "google_genai:gemini-embedding-001"
     embedding_dimensions: int = 768
     database_url: str
     max_distance: float = 0.25
